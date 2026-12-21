@@ -117,7 +117,8 @@ jobs:
           PIDS=""
           for d in */; do
             if [ -f "$d/sm.py" ]; then
-              (cd "$d" && python -u sm.py || true) &
+              acc_name="${d%/}"
+              (cd "$d" && python -u sm.py 2>&1 | sed "s/^/[$acc_name] /" || true) &
               PIDS="$PIDS $!"
               sleep 1.5
             fi

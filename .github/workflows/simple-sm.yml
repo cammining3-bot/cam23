@@ -1,86 +1,30 @@
-name: "simple-sm"
-
-on:
-  workflow_dispatch:
-
-concurrency:
-  group: simple-sm-queue
-  cancel-in-progress: false
-  queue: max
-
-jobs:
-  run:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [1,2,3]
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.10'
-
-      - name: Install Chrome, Rclone, Selenium
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y wget curl rclone fuse3
-          wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
-          sudo apt-get install -y ./google-chrome-stable_current_amd64.deb
-          sudo rm -f /usr/bin/chromedriver
-          pip install -q requests selenium selenium-stealth colorama certifi urllib3
-
-      - name: Setup Rclone
-        env:
-          RAW_GCP_KEY: ${{ secrets.GCP_SA_KEY }}
-          RAW_DRIVE_ID: ${{ secrets.DRIVE_FILE_ID }}
-        run: |
-          mkdir -p /home/runner/.config/rclone
-          printf '%s' "$RAW_GCP_KEY" | base64 -w 0 > /tmp/sa_b64.txt
-          python3 - <<'PY'
-          import base64, json, os, re
-          b64 = open("/tmp/sa_b64.txt").read().strip()
-          data = json.loads(base64.b64decode(b64).decode())
-          if "\\n" in data["private_key"]:
-              data["private_key"] = data["private_key"].replace("\\n", "\n")
-          sa_path = "/home/runner/.config/rclone/sa.json"
-          json.dump(data, open(sa_path, "w"), indent=2)
-          raw_id = os.environ.get("RAW_DRIVE_ID", "").strip()
-          if "/folders/" in raw_id:
-              fid = raw_id.split("/folders/", 1)[1].split("?", 1)[0].split("/", 1)[0]
-          elif "id=" in raw_id:
-              fid = re.search(r"[?&]id=([^&]+)", raw_id).group(1)
-          else:
-              fid = raw_id.split("?", 1)[0].rstrip("/")
-          conf = f"""[gdrive]
-          type = drive
-          scope = drive
-          service_account_file = {sa_path}
-          root_folder_id = {fid}
-          """
-          open("/home/runner/.config/rclone/rclone.conf", "w").write(conf)
-          PY
-          chmod 600 /home/runner/.config/rclone/sa.json /home/runner/.config/rclone/rclone.conf
-
-      - name: Mount Drive
-        run: |
-          mkdir -p ./drive_sf
-          rclone mount gdrive: ./drive_sf --vfs-cache-mode full --daemon
-          sleep 5
-
       - name: Run sm.py
         run: |
-          cd ./drive_sf/SF/${{ matrix.target }}
+          TARGET="${{ matrix.target }}"
+
+          # Coba dua kemungkinan path
+          if [ -d "./drive_sf/SF/$TARGET" ]; then
+            BASE="./drive_sf/SF/$TARGET"
+          elif [ -d "./drive_sf/$TARGET" ]; then
+            BASE="./drive_sf/$TARGET"
+          else
+            # Fallback: cari folder dengan nama target di dalam mount
+            BASE=$(find ./drive_sf -type d -name "$TARGET" | head -n 1)
+          fi
+
+          if [ -z "$BASE" ] || [ ! -d "$BASE" ]; then
+            echo "❌ Folder target '$TARGET' tidak ditemukan di dalam mount."
+            echo "Isi mount sementara:"
+            ls -la ./drive_sf
+            exit 1
+          fi
+
+          echo "📂 Masuk ke: $BASE"
+          cd "$BASE"
+
           for d in */; do
             if [ -f "$d/sm.py" ]; then
               (cd "$d" && python -u sm.py) &
             fi
           done
           wait
-
-      - name: Unmount
-        if: always()
-        run: fusermount -u ./drive_sf || true

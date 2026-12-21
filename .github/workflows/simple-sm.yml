@@ -3,12 +3,16 @@ name: "simple-sm"
 on:
   workflow_dispatch:
 
+concurrency:
+  group: simple-sm-queue
+  cancel-in-progress: false
+  queue: max
+
 jobs:
   run:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      max-parallel: 3
       matrix:
         target: [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20]
     steps:
@@ -66,36 +70,15 @@ jobs:
           mkdir -p ./drive_sf
           rclone mount gdrive: ./drive_sf --vfs-cache-mode full --daemon
           sleep 5
-          echo "Isi mount:"
-          ls -la ./drive_sf
 
       - name: Run sm.py
         run: |
-          TARGET="${{ matrix.target }}"
-
-          if [ -d "./drive_sf/SF/$TARGET" ]; then
-            BASE="./drive_sf/SF/$TARGET"
-          elif [ -d "./drive_sf/$TARGET" ]; then
-            BASE="./drive_sf/$TARGET"
-          else
-            BASE=$(find ./drive_sf -maxdepth 3 -type d -name "$TARGET" | head -n 1)
-          fi
-
-          if [ -z "$BASE" ] || [ ! -d "$BASE" ]; then
-            echo "❌ Folder target $TARGET tidak ditemukan."
-            ls -la ./drive_sf
-            exit 1
-          fi
-
-          echo "📂 BASE = $BASE"
-          cd "$BASE"
-
-          find . -maxdepth 2 -type f -name "sm.py" | while read -r sm; do
-            d=$(dirname "$sm")
-            echo "▶️ Jalan: $sm"
-            (cd "$d" && python -u sm.py) &
+          cd ./drive_sf/${{ matrix.target }}
+          for d in */; do
+            if [ -f "$d/sm.py" ]; then
+              (cd "$d" && python -u sm.py) &
+            fi
           done
-
           wait
 
       - name: Unmount

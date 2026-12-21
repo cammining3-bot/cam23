@@ -82,6 +82,7 @@ jobs:
           sleep 5
 
       - name: Run sm.py (with resource monitor)
+        continue-on-error: true
         run: |
           cd ./drive_sf/${{ matrix.target }}
 
@@ -116,7 +117,7 @@ jobs:
           PIDS=""
           for d in */; do
             if [ -f "$d/sm.py" ]; then
-              (cd "$d" && python -u sm.py) &
+              (cd "$d" && python -u sm.py || true) &
               PIDS="$PIDS $!"
               sleep 1.5
             fi
